@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import math
 import os
 import platform
 import re
@@ -685,6 +686,8 @@ class BaseEmissionsTracker(ABC):
         self._set_from_conf(
             use_national_grid_eso_api, "use_national_grid_eso_api", False, bool
         )
+        self._pue_set_by_user = pue is not _sentinel or "pue" in self._external_conf
+        self._wue_set_by_user = wue is not _sentinel or "wue" in self._external_conf
         self._set_from_conf(pue, "pue", 1.0, float)
         self._set_from_conf(wue, "wue", 0, float)
         self._set_from_conf(force_mode_cpu_load, "force_mode_cpu_load", False, bool)
@@ -963,6 +966,7 @@ class BaseEmissionsTracker(ABC):
             return
 
         self._ensure_hardware_ready()
+        self._apply_cloud_pue_wue()
         self._adopt_api_run()
 
         self._last_measured_time = self._start_time = time.perf_counter()
@@ -1237,6 +1241,40 @@ class BaseEmissionsTracker(ABC):
             handler.out(total_emissions, delta_emissions)
             if len(task_emissions_data) > 0:
                 handler.task_out(task_emissions_data, experiment_name)
+
+    def _apply_cloud_pue_wue(self) -> None:
+        """
+        Use the published PUE and WUE of the detected cloud region when the
+        user did not set them. User values always take precedence.
+        """
+        if self._pue_set_by_user and self._wue_set_by_user:
+            return
+        try:
+            cloud: CloudMetadata = self._get_cloud_metadata()
+            if cloud.is_on_private_infra:
+                return
+            df = self._data_source.get_cloud_pue_wue_data()
+            match = df.loc[
+                (df["provider"] == cloud.provider) & (df["region"] == cloud.region)
+            ]
+        except Exception as e:
+            logger.debug(f"Cloud PUE/WUE lookup skipped: {e}")
+            return
+        if match.empty:
+            return
+        row = match.iloc[0]
+        for name, set_by_user in (
+            ("pue", self._pue_set_by_user),
+            ("wue", self._wue_set_by_user),
+        ):
+            value = float(row[name])
+            if set_by_user or math.isnan(value):
+                continue
+            setattr(self, f"_{name}", value)
+            self._conf[name] = value
+            logger.info(
+                f"Using {name.upper()} {value} for {cloud.provider} region {cloud.region} (source: {row['source']})"
+            )
 
     def _update_emissions(self) -> None:
         """

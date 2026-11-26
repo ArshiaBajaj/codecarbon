@@ -48,6 +48,10 @@ def _load_static_data() -> None:
     path = _get_resource_path("data/cloud/impact.csv")
     _CACHE["cloud_emissions"] = pd.read_csv(path)
 
+    # Cloud region PUE and WUE
+    path = _get_resource_path("data/cloud/pue_wue.csv")
+    _CACHE["cloud_pue_wue"] = pd.read_csv(path)
+
     # Carbon intensity per source
     path = _get_resource_path("data/private_infra/carbon_intensity_per_source.json")
     with open(path) as f:
@@ -154,6 +158,14 @@ class DataSource:
         """
         _ensure_static_data_loaded()
         return _CACHE["cloud_emissions"]
+
+    def get_cloud_pue_wue_data(self) -> pd.DataFrame:
+        """
+        Returns PUE and WUE per cloud provider and region.
+        Data is loaded on first access and cached for all tracker instances.
+        """
+        _ensure_static_data_loaded()
+        return _CACHE["cloud_pue_wue"]
 
     def get_country_emissions_data(self, country_iso_code: str) -> Dict:
         """
